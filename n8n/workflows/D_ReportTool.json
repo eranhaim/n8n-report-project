@@ -1,0 +1,97 @@
+{
+  "name": "D_ReportTool",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "tool/report",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d1-webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "report-tool-webhook"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const body = $input.item.json.body;\nconst original_input = body.original_input || {};\nconst vision_result = body.vision_result || null;\nconst text_result = body.text_result || null;\nconst trace = body.trace || [];\n\nconst dataBlock = JSON.stringify({\n  original_input,\n  vision_result,\n  text_result,\n  trace\n}, null, 2);\n\nconst systemPrompt = `You are a report writer.\nUse ONLY the provided tool outputs (vision/text). Do not hallucinate.\nProduce a final JSON report matching the required schema.\nIf vision or text is missing, return a partial report and include errors[].\n\nOUTPUT: JSON only. No markdown. No code fences.\n\nREQUIRED SCHEMA:\n{\n  \"request_id\": \"...\",\n  \"summary\": \"...\",\n  \"findings\": {\n    \"vision\": { \"top_objects\": [], \"details\": [] },\n    \"text\": { \"label\": null, \"confidence\": null, \"entities\": [] }\n  },\n  \"recommendations\": [],\n  \"trace\": [],\n  \"errors\": []\n}`;\n\nconst userPrompt = `Here are the tool outputs. Generate the final JSON report.\n\n${dataBlock}`;\n\nreturn {\n  json: {\n    request_id: original_input.request_id || 'unknown',\n    systemPrompt,\n    userPrompt\n  }\n};"
+      },
+      "id": "d2-build-prompt",
+      "name": "BuildReportPrompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [470, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://llama-cpp:8080/v1/chat/completions",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'local', messages: [ { role: 'system', content: $json.systemPrompt }, { role: 'user', content: $json.userPrompt } ], temperature: 0.1, max_tokens: 2048 }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "d3-llm",
+      "name": "LLM_ReportWriter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [690, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const requestId = $('BuildReportPrompt').item.json.request_id;\nconst llmResponse = $input.item.json;\n\nlet content = '';\ntry {\n  content = llmResponse.choices[0].message.content;\n} catch (e) {\n  return {\n    json: {\n      request_id: requestId,\n      summary: 'LLM returned no content',\n      findings: { vision: { top_objects: [], details: [] }, text: { label: null, confidence: null, entities: [] } },\n      recommendations: [],\n      trace: [],\n      errors: ['LLM response parsing failed: ' + e.message]\n    }\n  };\n}\n\n// Strip markdown fences if present\ncontent = content.replace(/```json\\s*/gi, '').replace(/```\\s*/g, '').trim();\n\nlet report;\ntry {\n  report = JSON.parse(content);\n} catch (e) {\n  return {\n    json: {\n      request_id: requestId,\n      summary: 'Failed to parse LLM output as JSON',\n      findings: { vision: { top_objects: [], details: [] }, text: { label: null, confidence: null, entities: [] } },\n      recommendations: [],\n      trace: [],\n      errors: ['JSON parse error: ' + e.message, 'Raw LLM output: ' + content.substring(0, 500)]\n    }\n  };\n}\n\n// Ensure required keys\nreport.request_id = report.request_id || requestId;\nreport.summary = report.summary || '';\nreport.findings = report.findings || { vision: { top_objects: [], details: [] }, text: { label: null, confidence: null, entities: [] } };\nreport.recommendations = report.recommendations || [];\nreport.trace = report.trace || [];\nreport.errors = report.errors || [];\n\nreturn { json: report };"
+      },
+      "id": "d4-validate",
+      "name": "ValidateReportJSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [910, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "d5-respond",
+      "name": "RespondToWebhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1130, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [{ "node": "BuildReportPrompt", "type": "main", "index": 0 }]
+      ]
+    },
+    "BuildReportPrompt": {
+      "main": [
+        [{ "node": "LLM_ReportWriter", "type": "main", "index": 0 }]
+      ]
+    },
+    "LLM_ReportWriter": {
+      "main": [
+        [{ "node": "ValidateReportJSON", "type": "main", "index": 0 }]
+      ]
+    },
+    "ValidateReportJSON": {
+      "main": [
+        [{ "node": "RespondToWebhook", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

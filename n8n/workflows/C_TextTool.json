@@ -1,0 +1,119 @@
+{
+  "name": "C_TextTool",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "tool/text",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c1-webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "text-tool-webhook"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const body = $input.item.json.body;\nreturn {\n  json: {\n    request_id: body.request_id || 'unknown',\n    text: body.text || ''\n  }\n};"
+      },
+      "id": "c2-prepare",
+      "name": "PreparePayload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [470, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://torch-infer:8000/text/classify",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "c3-http",
+      "name": "HTTP_TextClassify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [690, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://torch-infer:8000/text/extract",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ request_id: $('PreparePayload').item.json.request_id, text: $('PreparePayload').item.json.text }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "c4-http-extract",
+      "name": "HTTP_TextExtract",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [910, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const classify = $('HTTP_TextClassify').item.json;\nconst extract = $input.item.json;\nreturn {\n  json: {\n    request_id: classify.request_id,\n    classification: classify.classification,\n    entities: extract.entities || [],\n    model: classify.model,\n    notes: ''\n  }\n};"
+      },
+      "id": "c5-merge",
+      "name": "MergeResults",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1130, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "c6-respond",
+      "name": "RespondToWebhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1350, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [{ "node": "PreparePayload", "type": "main", "index": 0 }]
+      ]
+    },
+    "PreparePayload": {
+      "main": [
+        [{ "node": "HTTP_TextClassify", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP_TextClassify": {
+      "main": [
+        [{ "node": "HTTP_TextExtract", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP_TextExtract": {
+      "main": [
+        [{ "node": "MergeResults", "type": "main", "index": 0 }]
+      ]
+    },
+    "MergeResults": {
+      "main": [
+        [{ "node": "RespondToWebhook", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

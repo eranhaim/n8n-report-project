@@ -1,0 +1,8 @@
+{
+  "request_id": "v1",
+  "text": "",
+  "images": [
+    { "url": "https://ultralytics.com/images/bus.jpg" }
+  ],
+  "task_type": "vision"
+}

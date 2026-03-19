@@ -1,0 +1,293 @@
+{
+  "name": "A_Orchestrator",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "analyze",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1-webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "orchestrator-webhook"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const body = $input.item.json.body;\nconst request_id = body.request_id || 'req-' + Date.now();\nconst text = (body.text || '').trim();\nconst images = body.images || [];\nconst task_type = body.task_type || 'auto';\n\nreturn {\n  json: {\n    request_id,\n    text,\n    images,\n    task_type,\n    has_text: text.length > 0,\n    has_images: images.length > 0\n  }\n};"
+      },
+      "id": "a2-normalize",
+      "name": "NormalizeInput",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [470, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const input = $input.item.json;\nconst trace = [];\nconst errors = [];\nlet vision_result = null;\nlet text_result = null;\n\n// Decide which tools to call\nconst callVision = input.has_images;\nconst callText = input.has_text;\n\ntrace.push({\n  step: 'orchestrator',\n  decision: `called ${callVision ? 'vision' : ''}${callVision && callText ? '+' : ''}${callText ? 'text' : ''} then report`\n});\n\nreturn {\n  json: {\n    ...input,\n    callVision,\n    callText,\n    trace,\n    errors,\n    vision_result,\n    text_result\n  }\n};"
+      },
+      "id": "a3-decide",
+      "name": "DecideTools",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [690, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-vision",
+              "leftValue": "={{ $json.callVision }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a4-if-vision",
+      "name": "IF_HasImages",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [910, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://n8n:5678/webhook/tool/vision",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ request_id: $('DecideTools').item.json.request_id, images: $('DecideTools').item.json.images }) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "a5-call-vision",
+      "name": "CallVisionTool",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1130, 200]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const prev = $('DecideTools').item.json;\nconst visionResp = $input.item.json;\nprev.vision_result = visionResp;\nprev.trace.push({ step: 'tool_call', tool: 'vision_tool' });\nreturn { json: prev };"
+      },
+      "id": "a6-store-vision",
+      "name": "StoreVisionResult",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1350, 200]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// No vision needed, pass through\nreturn { json: $('DecideTools').item.json };"
+      },
+      "id": "a6b-skip-vision",
+      "name": "SkipVision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1350, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-text",
+              "leftValue": "={{ $json.callText }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a7-if-text",
+      "name": "IF_HasText",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1570, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://n8n:5678/webhook/tool/text",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ request_id: $json.request_id, text: $json.text }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "a8-call-text",
+      "name": "CallTextTool",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1790, 200]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const prev = $('IF_HasText').item.json;\nconst textResp = $input.item.json;\nprev.text_result = textResp;\nprev.trace.push({ step: 'tool_call', tool: 'text_tool' });\nreturn { json: prev };"
+      },
+      "id": "a9-store-text",
+      "name": "StoreTextResult",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2010, 200]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// No text needed, pass through\nreturn { json: $('IF_HasText').item.json };"
+      },
+      "id": "a9b-skip-text",
+      "name": "SkipText",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2010, 400]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const data = $input.item.json;\ndata.trace.push({ step: 'tool_call', tool: 'report_tool' });\n\nconst reportPayload = {\n  original_input: {\n    request_id: data.request_id,\n    text: data.text,\n    images: data.images,\n    task_type: data.task_type\n  },\n  vision_result: data.vision_result,\n  text_result: data.text_result,\n  trace: data.trace\n};\n\nreturn { json: reportPayload };"
+      },
+      "id": "a10-prep-report",
+      "name": "PrepareReportPayload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2230, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://n8n:5678/webhook/tool/report",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "a11-call-report",
+      "name": "CallReportTool",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2450, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "a12-respond",
+      "name": "RespondToWebhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2670, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [{ "node": "NormalizeInput", "type": "main", "index": 0 }]
+      ]
+    },
+    "NormalizeInput": {
+      "main": [
+        [{ "node": "DecideTools", "type": "main", "index": 0 }]
+      ]
+    },
+    "DecideTools": {
+      "main": [
+        [{ "node": "IF_HasImages", "type": "main", "index": 0 }]
+      ]
+    },
+    "IF_HasImages": {
+      "main": [
+        [{ "node": "CallVisionTool", "type": "main", "index": 0 }],
+        [{ "node": "SkipVision", "type": "main", "index": 0 }]
+      ]
+    },
+    "CallVisionTool": {
+      "main": [
+        [{ "node": "StoreVisionResult", "type": "main", "index": 0 }]
+      ]
+    },
+    "StoreVisionResult": {
+      "main": [
+        [{ "node": "IF_HasText", "type": "main", "index": 0 }]
+      ]
+    },
+    "SkipVision": {
+      "main": [
+        [{ "node": "IF_HasText", "type": "main", "index": 0 }]
+      ]
+    },
+    "IF_HasText": {
+      "main": [
+        [{ "node": "CallTextTool", "type": "main", "index": 0 }],
+        [{ "node": "SkipText", "type": "main", "index": 0 }]
+      ]
+    },
+    "CallTextTool": {
+      "main": [
+        [{ "node": "StoreTextResult", "type": "main", "index": 0 }]
+      ]
+    },
+    "StoreTextResult": {
+      "main": [
+        [{ "node": "PrepareReportPayload", "type": "main", "index": 0 }]
+      ]
+    },
+    "SkipText": {
+      "main": [
+        [{ "node": "PrepareReportPayload", "type": "main", "index": 0 }]
+      ]
+    },
+    "PrepareReportPayload": {
+      "main": [
+        [{ "node": "CallReportTool", "type": "main", "index": 0 }]
+      ]
+    },
+    "CallReportTool": {
+      "main": [
+        [{ "node": "RespondToWebhook", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

@@ -1,0 +1,8 @@
+models/*.gguf
+n8n_data/
+__pycache__/
+*.pyc
+.env
+test/results/*.json
+torch-infer/app/__pycache__/
+.cache/
