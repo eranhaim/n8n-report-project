@@ -1,8 +1,6 @@
 {
-  "request_id": "m1",
-  "text": "Check if there are people near the gate.",
-  "images": [
-    { "url": "https://ultralytics.com/images/zidane.jpg" }
-  ],
-  "task_type": "mixed"
+    "request_id": "m1",
+    "text": "Check if there are people near the gate.",
+    "images": [{ "url": "https://ultralytics.com/images/zidane.jpg" }],
+    "task_type": "mixed"
 }

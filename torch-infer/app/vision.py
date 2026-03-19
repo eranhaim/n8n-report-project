@@ -48,7 +48,7 @@ async def _load_image(ref: ImageRef) -> Image.Image | None:
             data = base64.b64decode(ref.base64)
             return Image.open(io.BytesIO(data)).convert("RGB")
         if ref.url:
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
                 resp = await client.get(ref.url)
                 resp.raise_for_status()
                 return Image.open(io.BytesIO(resp.content)).convert("RGB")
